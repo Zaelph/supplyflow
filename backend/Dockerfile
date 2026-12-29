@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY tsconfig.json tsconfig.build.json ./
-COPY prisma ./prisma
+COPY db ./db
 COPY src ./src
 RUN npm run build
 
@@ -15,7 +15,7 @@ ENV PORT=4000
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder --chown=1000:1000 /app/dist ./dist
-COPY --from=builder --chown=1000:1000 /app/prisma ./prisma
+COPY --from=builder --chown=1000:1000 /app/db ./db
 USER 1000:1000
 EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
