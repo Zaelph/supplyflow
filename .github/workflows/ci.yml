@@ -90,12 +90,12 @@ jobs:
             -p 127.0.0.1:9000:9000 \
             -e MINIO_ROOT_USER=supplyflow_ci_user \
             -e MINIO_ROOT_PASSWORD=supplyflow_ci_secret_key \
-            quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z server /data
+            pgsty/minio:RELEASE.2026-08-04T00-00-00Z server /data
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:9000/minio/health/live; then break; fi
             sleep 1
           done
-          docker run --rm --network host --entrypoint /bin/sh quay.io/minio/mc:RELEASE.2025-04-16T18-13-26Z -c "
+          docker run --rm --network host --entrypoint /bin/sh pgsty/mc:RELEASE.2026-12-26T00-00-00Z -c "
             mc alias set local http://127.0.0.1:9000 supplyflow_ci_user supplyflow_ci_secret_key &&
             mc mb --ignore-existing local/supplyflow-specs
           "
