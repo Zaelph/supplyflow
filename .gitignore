@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+dist/
+coverage/
+
+# Environment (keep .env.example tracked)
+.env
+.env.*
+!.env.example
+
+# Build & TypeScript
+*.tsbuildinfo
+.vite/
+
+# OS & Misc
+.DS_Store
+*.log

@@ -1,0 +1,174 @@
+name: CI & GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Typecheck backend
+        run: npm run typecheck
+
+      - name: Run unit, AppSec & Socket.IO tests
+        run: npm test
+
+      - name: Build backend
+        run: npm run build
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.8-alpine
+        env:
+          POSTGRES_USER: supplyflow
+          POSTGRES_PASSWORD: ci_pg_password_only
+          POSTGRES_DB: supplyflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U supplyflow -d supplyflow"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Apply PostgreSQL 16 migration
+        env:
+          PGPASSWORD: ci_pg_password_only
+        run: psql -h 127.0.0.1 -U supplyflow -d supplyflow -v ON_ERROR_STOP=1 -f backend/db/migrations/0001_init.sql
+
+      - name: Start MinIO container and create bucket
+        run: |
+          docker run -d --name supplyflow-minio \
+            -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=supplyflow_ci_user \
+            -e MINIO_ROOT_PASSWORD=supplyflow_ci_secret_key \
+            minio/minio:RELEASE.2025-02-28T09-55-16Z server /data
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:9000/minio/health/live; then break; fi
+            sleep 1
+          done
+          docker run --rm --network host minio/mc:RELEASE.2025-02-21T16-00-46Z /bin/sh -c "
+            mc alias set local http://127.0.0.1:9000 supplyflow_ci_user supplyflow_ci_secret_key &&
+            mc mb --ignore-existing local/supplyflow-specs
+          "
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Run real PostgreSQL + Redis + MinIO integration suite
+        working-directory: backend
+        env:
+          NODE_ENV: development
+          ALLOW_DEMO_AUTH: "true"
+          DATABASE_URL: postgresql://supplyflow:ci_pg_password_only@127.0.0.1:5432/supplyflow?schema=public
+          REDIS_URL: redis://127.0.0.1:6379
+          MINIO_ENDPOINT: http://127.0.0.1:9000
+          MINIO_BUCKET: supplyflow-specs
+          MINIO_ACCESS_KEY: supplyflow_ci_user
+          MINIO_SECRET_KEY: supplyflow_ci_secret_key
+          JWT_ACCESS_SECRET: ci_only_access_secret_at_least_32_bytes_length_01
+          JWT_REFRESH_SECRET: ci_only_refresh_secret_at_least_32_bytes_length_02
+        run: npm run test:integration
+
+      - name: Verify non-root Docker build
+        run: docker build -t supplyflow-backend:ci ./backend
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck frontend
+        run: npm run typecheck
+
+      - name: Run frontend tests
+        run: npm test
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Upload GitHub Pages artifact
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
+        with:
+          path: frontend/dist
+
+  deploy-pages:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [backend, integration, frontend]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
